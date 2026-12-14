@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>PC Passport</title>
+<style>
+  :root { --acc: #1E3A5F; --bg: #f3f5f8; --card: #ffffff; --tx: #1f2937; --mut: #6b7280; --ln: #e8ebf0; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #0f141b; --card: #18202b; --tx: #e5e7eb; --mut: #9aa4b2; --ln: #263140; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif; background: var(--bg); color: var(--tx); font-size: 15px; line-height: 1.4; }
+  .hero { background: var(--acc); color: #fff; padding: 22px 18px 54px; }
+  .brand { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; opacity: .85; font-weight: 700; }
+  .pc { font-size: 26px; font-weight: 800; margin: 6px 0 2px; word-break: break-all; }
+  .sub { opacity: .9; font-size: 14px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+  .chip { background: rgba(255,255,255,.16); border-radius: 999px; padding: 4px 10px; font-size: 12.5px; }
+  .wrap { max-width: 720px; margin: -38px auto 0; padding: 0 12px 28px; }
+  .card { background: var(--card); border-radius: 14px; box-shadow: 0 2px 10px rgba(0,0,0,.07); margin-bottom: 12px; overflow: hidden; }
+  .card h2 { margin: 0; font-size: 13px; letter-spacing: .06em; text-transform: uppercase; color: var(--acc); padding: 13px 16px 8px; display: flex; align-items: center; gap: 8px; }
+  @media (prefers-color-scheme: dark) { .card h2 { color: #8fb4e3; } }
+  .row { display: flex; gap: 12px; padding: 9px 16px; border-top: 1px solid var(--ln); }
+  .k { flex: 0 0 40%; color: var(--mut); font-size: 13.5px; }
+  .v { flex: 1; font-weight: 600; word-break: break-word; }
+  .health { display: flex; align-items: center; gap: 14px; padding: 6px 16px 14px; }
+  .ring { width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 18px; }
+  .tl { padding: 4px 16px 12px; }
+  .ev { position: relative; padding: 6px 0 10px 18px; border-left: 2px solid var(--ln); margin-left: 5px; }
+  .ev:before { content: ""; position: absolute; left: -6px; top: 10px; width: 10px; height: 10px; border-radius: 50%; background: var(--acc); }
+  .ev .d { font-size: 12.5px; color: var(--mut); }
+  .btns { display: flex; gap: 8px; padding: 12px 16px 16px; flex-wrap: wrap; }
+  .btn { flex: 1 1 140px; text-align: center; text-decoration: none; background: var(--acc); color: #fff; padding: 11px; border-radius: 10px; font-weight: 700; border: 0; font-size: 14.5px; }
+  .btn.alt { background: transparent; color: var(--tx); border: 1px solid var(--ln); }
+  .foot { text-align: center; color: var(--mut); font-size: 12px; margin-top: 8px; }
+  .err { padding: 40px 20px; text-align: center; color: var(--mut); }
+</style>
+</head>
+<body>
+<div id="app"><div class="err">Opening the PC passport…</div></div>
+<script>
+// OneTool IT - PC Passport viewer. Everything is in the part of the link after '#', which the browser never sends
+// to any server: the PC details stay on this phone. Nothing is stored or tracked.
+(function () {
+  var GROUPS = [
+    ["Assigned to", "👤", ["User", "Windows user", "Client / company", "Location", "Asset tag"]],
+    ["Hardware", "💻", ["Manufacturer", "Model", "Serial number", "Type", "CPU", "Cores", "RAM", "Disks", "Graphics"]],
+    ["Windows", "🪟", ["Windows", "Windows activation", "Windows installed", "BIOS", "Domain", "Workgroup"]],
+    ["Network", "🌐", ["IP address", "MAC address"]],
+    ["Purchase & warranty", "🛡️", ["Purchase date", "Warranty until", "Supplier"]],
+    ["Notes", "📝", ["Notes"]]
+  ];
+  var app = document.getElementById("app");
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  function fail(m) { app.innerHTML = '<div class="err"><b>PC Passport</b><br><br>' + esc(m) + '</div>'; }
+  function b64u(s) { s = s.replace(/-/g, "+").replace(/_/g, "/"); while (s.length % 4) s += "="; var b = atob(s), u = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
+  function inflate(bytes) {
+    if (typeof DecompressionStream === "undefined") return Promise.reject(new Error("This browser is too old to open the passport. Update the phone's browser."));
+    var ds = new DecompressionStream("deflate-raw");
+    return new Response(new Blob([bytes]).stream().pipeThrough(ds)).text();
+  }
+  var h = location.hash.replace(/^#/, "");
+  if (!h) { fail("Scan the QR code on a PC Passport sticker to see the computer's details."); return; }
+  var p = h.charAt(0) === "z" ? inflate(b64u(h.slice(1))) : Promise.resolve(new TextDecoder().decode(b64u(h.slice(1))));
+  p.then(function (t) { render(JSON.parse(t)); }).catch(function (e) { fail("This QR code could not be read (" + e.message + ")."); });
+
+  function render(d) {
+    var f = {}; (d.f || []).forEach(function (x) { f[x[0]] = x[1]; });
+    if (d.c && /^#[0-9a-f]{6}$/i.test(d.c)) document.documentElement.style.setProperty("--acc", d.c);
+    document.title = "PC Passport - " + d.pc;
+    var user = f["User"] || f["Windows user"] || "";
+    var chips = [f["Type"], f["Manufacturer"], f["Asset tag"] ? "Asset " + f["Asset tag"] : ""].filter(Boolean);
+    var s = '<div class="hero"><div class="brand">' + esc(d.b || "OneTool IT") + ' · PC Passport</div><div class="pc">' + esc(d.pc) + '</div>'
+      + '<div class="sub">' + esc([user ? "👤 " + user : "", f["Model"] || ""].filter(Boolean).join("   ·   ")) + '</div>'
+      + (chips.length ? '<div class="chips">' + chips.map(function (c) { return '<span class="chip">' + esc(c) + '</span>'; }).join("") + '</div>' : "") + '</div><div class="wrap">';
+    // health
+    var hs = f["Health score"] || "";
+    var m = /^(\d+)/.exec(hs);
+    if (m) {
+      var n = +m[1], col = n >= 85 ? "#15803d" : n >= 65 ? "#b45309" : "#b91c1c";
+      s += '<div class="card"><h2>❤️ Health</h2><div class="health"><div class="ring" style="border:6px solid ' + col + ';color:' + col + '">' + n + '</div><div><b>' + esc((function () { var g = /grade\s+(\w+)\)?\s*(?:on\s+(.+))?/i.exec(hs); return g ? "Grade " + g[1] + (g[2] ? "  ·  checked " + g[2] : "") : hs.replace(/^\d+\/100\s*/, ""); })()) + '</b><br><span style="color:var(--mut);font-size:13px">' + (f["Specs read"] ? "Details read " + esc(f["Specs read"]) : "") + '</span></div></div></div>';
+    }
+    GROUPS.forEach(function (g) {
+      var rows = g[2].filter(function (k) { return f[k]; });
+      if (!rows.length) return;
+      s += '<div class="card"><h2>' + g[1] + " " + esc(g[0]) + '</h2>' + rows.map(function (k) {
+        var v = f[k]; if (k === "Windows user" && v === f["User"]) return "";
+        return '<div class="row"><div class="k">' + esc(k) + '</div><div class="v">' + esc(v).replace(/\n/g, "<br>") + '</div></div>';
+      }).join("") + '</div>';
+    });
+    if (d.h && d.h.length) {
+      s += '<div class="card"><h2>🔧 Service history</h2><div class="tl">' + d.h.map(function (e) { return '<div class="ev"><div class="d">' + esc(e[0]) + '</div>' + esc(e[1]) + '</div>'; }).join("")
+        + (d.hm ? '<div class="d" style="color:var(--mut);font-size:12.5px;padding-left:18px">+ ' + d.hm + ' older entries</div>' : "") + '</div></div>';
+    }
+    var btns = "";
+    if (d.ph) btns += '<a class="btn" href="tel:' + esc(String(d.ph).replace(/[^\d+]/g, "")) + '">📞 Call support</a>';
+    if (d.em) btns += '<a class="btn alt" href="mailto:' + esc(d.em) + '?subject=' + encodeURIComponent("Support for " + d.pc) + '">✉️ Email</a>';
+    if (d.w) btns += '<a class="btn alt" href="' + esc(/^https?:/i.test(d.w) ? d.w : "https://" + d.w) + '" rel="noopener">🌐 Website</a>';
+    s += '<div class="card"><h2>🛠️ Support</h2><div class="row"><div class="k">Company</div><div class="v">' + esc(d.b || "OneTool IT") + '</div></div>'
+      + (d.ph ? '<div class="row"><div class="k">Phone</div><div class="v">' + esc(d.ph) + '</div></div>' : "")
+      + (d.em ? '<div class="row"><div class="k">Email</div><div class="v">' + esc(d.em) + '</div></div>' : "")
+      + (btns ? '<div class="btns">' + btns + '</div>' : "") + '</div>';
+    s += '<div class="foot">PC Passport by OneTool IT' + (d.t ? " · sticker printed " + esc(d.t) : "") + '<br>The details are inside the QR code and stay on this phone.</div></div>';
+    app.innerHTML = s;
+  }
+})();
+</script>
+</body>
+</html>
