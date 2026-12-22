@@ -1,4 +1,4 @@
-// OneTool IT Control - the owner's phone app (PWA). Version 5.3.2
+// OneTool IT Control - the owner's phone app (PWA). Version 5.3.3
 // Works with the free relay (ntfy.sh) or your own VPS - switch any time in Settings, or from the owner PC.
 // Security: this phone's private keys are made here, never leave it, and are locked with your PIN.
 // Every command is signed by this phone and accepted by a PC only with the owner's certificate, for 10 minutes, once.
@@ -123,9 +123,13 @@ const R = {
   async test(server, token) {
     const topic = 'ot-test-' + C.hex(C.rand(10)), mark = 'test ' + C.hex(C.rand(4));
     const t0 = Date.now(); await R.publish(server, token, topic, mark);
-    const got = await R.poll(server, token, topic, '10m');
-    if (!got.some(m => m.message === mark)) throw new Error('the test message did not come back');
-    return Date.now() - t0;
+    // ntfy.sh stores new messages with a short delay (about 1 s): ask again for up to 10 s
+    for (let i = 0; i < 12; i++) {
+      await new Promise(r => setTimeout(r, i === 0 ? 700 : 800));
+      const got = await R.poll(server, token, topic, '10m');
+      if (got.some(m => m.message === mark)) return Date.now() - t0;
+    }
+    throw new Error('the message was sent, but it did not come back within 10 seconds (relay slow or overloaded) - try again in a minute');
   }
 };
 if (typeof module !== 'undefined') { module.exports = { C, R }; }
@@ -437,7 +441,7 @@ function settingsScreen() {
       h('button', { onclick: lockNow }, 'Lock now'),
       h('button', { onclick: changePin }, 'Change PIN'),
       h('button', { class: 'danger', onclick: async () => { if (!confirm('Erase this phone\'s keys and unpair it? Also revoke it on the owner PC (Owner > Phone app).')) return; await DB.clear(); ME = null; KEYS = null; stopPoll(); relayPill(); welcome(); } }, 'Unpair and erase')),
-    h('p', { class: 'muted', style: 'text-align:center' }, 'OneTool IT Control 5.3.2'));
+    h('p', { class: 'muted', style: 'text-align:center' }, 'OneTool IT Control 5.3.3'));
 }
 function changePin() {
   show(pinPad('Current PIN', '', async (old, msg) => {
