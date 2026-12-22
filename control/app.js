@@ -1,4 +1,4 @@
-// OneTool IT Control - the owner's phone app (PWA). Version 5.1.0
+// OneTool IT Control - the owner's phone app (PWA). Version 5.3.2
 // Works with the free relay (ntfy.sh) or your own VPS - switch any time in Settings, or from the owner PC.
 // Security: this phone's private keys are made here, never leave it, and are locked with your PIN.
 // Every command is signed by this phone and accepted by a PC only with the owner's certificate, for 10 minutes, once.
@@ -89,14 +89,35 @@ const C = {
 // =================================================================== relay (ntfy protocol - ntfy.sh or your VPS)
 const R = {
   hdr(token) { return token ? { 'Authorization': 'Bearer ' + token } : {}; },
+  // In the Android app (OneToolIT APK) requests go through the phone's own HTTP stack, like any normal app.
+  // In a browser they go through fetch(), which always adds the page's Origin.
+  native() { try { const c = typeof window !== 'undefined' && window.Capacitor; return !!(c && c.isNativePlatform && c.isNativePlatform() && c.Plugins && c.Plugins.CapacitorHttp); } catch (e) { return false; } },
+  isFree(server) { return /^https:\/\/ntfy\.sh\/?$/i.test(String(server || '')); },
+  BLOCKED: 'ntfy.sh (the free relay) no longer accepts messages sent from a web page - it refuses every browser, on Wi-Fi and mobile data. Use the OneToolIT Android app (it sends like a normal app), or your own server: on the owner PC open Owner > Phone app > Relay.',
+  async req(method, url, token, body) {
+    if (R.native()) {
+      const r = await window.Capacitor.Plugins.CapacitorHttp.request({ method, url, headers: Object.assign({ 'Content-Type': 'text/plain' }, R.hdr(token)), data: body, responseType: 'text', connectTimeout: 15000, readTimeout: 30000 });
+      return { status: r.status, text: typeof r.data === 'string' ? r.data : JSON.stringify(r.data || '') };
+    }
+    let r;
+    try { r = await fetch(url, { method, body, headers: R.hdr(token), cache: 'no-store', referrerPolicy: 'no-referrer' }); }
+    catch (e) {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new Error('this phone is offline - check Wi-Fi or mobile data');
+      if (method === 'POST' && R.isFree(url.replace(/^(https:\/\/[^/]+).*$/, '$1'))) throw new Error(R.BLOCKED);
+      throw new Error('could not reach ' + hostOf(url) + ' (no answer, or the server does not allow this app). Check the server address, or test it in the Relay tab.');
+    }
+    return { status: r.status, text: await r.text() };
+  },
+  err(status) { return status === 401 || status === 403 ? 'the server refused the access token (' + status + ')' : status === 429 ? 'too many requests (429) - wait a minute and try again' : 'server answered ' + status; },
   async publish(server, token, topic, body) {
-    const r = await fetch(server + '/' + topic, { method: 'POST', body, headers: R.hdr(token), cache: 'no-store', referrerPolicy: 'no-referrer' });
-    if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? 'the server refused the access token' : r.status === 429 ? 'too many requests (429)' : 'server answered ' + r.status);
+    const r = await R.req('POST', server + '/' + topic, token, body);
+    if (r.status === 403 && R.isFree(server) && /blocked/i.test(r.text)) throw new Error(R.BLOCKED);
+    if (r.status < 200 || r.status > 299) throw new Error(R.err(r.status));
   },
   async poll(server, token, topic, since) {
-    const r = await fetch(server + '/' + topic + '/json?poll=1&since=' + encodeURIComponent(since || '1h'), { headers: R.hdr(token), cache: 'no-store', referrerPolicy: 'no-referrer' });
-    if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? 'the server refused the access token' : 'server answered ' + r.status);
-    const out = []; for (const l of (await r.text()).split('\n')) { if (!l.trim()) continue; try { const m = JSON.parse(l); if (m.event === 'message') out.push(m); } catch (e) { } }
+    const r = await R.req('GET', server + '/' + topic + '/json?poll=1&since=' + encodeURIComponent(since || '1h'), token);
+    if (r.status < 200 || r.status > 299) throw new Error(R.err(r.status));
+    const out = []; for (const l of r.text.split('\n')) { if (!l.trim()) continue; try { const m = JSON.parse(l); if (m.event === 'message') out.push(m); } catch (e) { } }
     return out;
   },
   async test(server, token) {
@@ -153,24 +174,41 @@ async function boot() {
   await DB.open();
   ME = await DB.get('me') || null; FLEET = await DB.get('fleet') || {}; LOG = await DB.get('log') || []; SINCE = await DB.get('since') || {};
   badPin = (await DB.get('badpin')) || 0;
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
+  if (!R.native() && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
   document.querySelectorAll('nav a').forEach(a => a.addEventListener('click', e => { e.preventDefault(); tab = a.dataset.tab; render(); }));
   ['click', 'touchstart', 'keydown'].forEach(ev => document.addEventListener(ev, () => lastTouch = Date.now(), { passive: true }));
   setInterval(() => { if (KEYS && Date.now() - lastTouch > 5 * 60000) lockNow(); }, 15000);   // auto-lock after 5 minutes
   document.addEventListener('visibilitychange', () => { if (document.hidden) stopPoll(); else if (KEYS) startPoll(); });
-  const m = location.hash.match(/#pair=([A-Za-z0-9_-]+)/);
-  if (m) { history.replaceState(null, '', location.pathname); return pairStart(m[1]); }
+  if (R.native()) {   // Android app: pairing links arrive from the browser's "Open in the OneToolIT app" button
+    const A = window.Capacitor.Plugins.App;
+    if (A) {
+      A.addListener('appUrlOpen', e => { const b = pairBlob(e && e.url); if (b) pairStart(b); });
+      try { const l = await A.getLaunchUrl(); const b = pairBlob(l && l.url); if (b) return pairStart(b); } catch (e) { }
+    }
+  }
+  const m = pairBlob(location.href);
+  if (m) { history.replaceState(null, '', location.pathname); return pairStart(m); }
   relayPill();
   if (!ME) return welcome();
   unlockScreen();
 }
 
+function pairBlob(u) { const m = String(u || '').match(/[#?&]pair=([A-Za-z0-9_-]+)/); return m ? m[1] : null; }
+const APK_URL = 'https://jugger477.github.io/pc-passport/control/OneToolIT.apk';
+function isAndroid() { return typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent || ''); }
+// opens the installed Android app with this pairing (explicit package: works without verified app links)
+function appIntent(blob) { return 'intent://jugger477.github.io/pc-passport/control/?pair=' + blob + '#Intent;scheme=https;package=com.noel.onetoolit;S.browser_fallback_url=' + encodeURIComponent(APK_URL) + ';end'; }
 function welcome() {
   document.getElementById('nav').classList.add('hidden');
+  const link = h('input', { placeholder: 'Paste the pairing link here', autocomplete: 'off' }), lmsg = h('p', { class: 'muted' }, '');
   show(h('div', { class: 'card' }, h('h2', { text: 'Welcome' }),
     h('p', {}, 'This app controls your PCs that run OneTool IT.'),
-    h('p', { class: 'muted' }, 'To start, on the owner PC open OneTool IT > Owner > Phone app > Pair a phone, and scan the QR code with this phone\'s camera.'),
-    h('p', { class: 'muted' }, 'Tip: add this page to your home screen (Share > Add to Home Screen on iPhone, menu > Install app on Android).')));
+    h('p', { class: 'muted' }, 'To start, on the owner PC open OneTool IT > Owner > Phone app > Pair a phone, and scan the QR code with this phone\'s camera.' + (R.native() ? ' The page opens in the browser: tap "Open in the OneToolIT app" there.' : '')),
+    h('label', {}, 'Or paste the pairing link'), link, lmsg,
+    h('button', { onclick: () => { const b = pairBlob(link.value); if (!b) { lmsg.textContent = 'That is not a pairing link (it must contain #pair=).'; lmsg.className = 'err'; return; } pairStart(b); } }, 'Pair with this link'),
+    R.native() ? '' : (isAndroid()
+      ? h('p', { class: 'muted' }, 'On Android, use the OneToolIT app: ', h('a', { href: APK_URL }, 'download it here'), ' (the free relay does not accept messages from web pages).')
+      : h('p', { class: 'muted' }, 'Tip: add this page to your home screen (Share > Add to Home Screen on iPhone).'))));
 }
 
 // =================================================================== PIN
@@ -201,14 +239,24 @@ function lockNow() { KEYS = null; stopPoll(); closeSheets(); unlockScreen(); }
 // =================================================================== pairing
 async function pairStart(blob) {
   let f; try { f = C.dec(td.decode(C.unb64u(blob))); } catch (e) { f = {}; }
+  f.blob = blob;
   if (f.v !== '1' || !f.topic || !f.secret || !f.server) return show(h('div', { class: 'card err' }, 'This pairing link is damaged. Show the QR code again on the owner PC.'));
   if (Date.now() > +f.until) return show(h('div', { class: 'card err' }, 'This pairing code expired (15 minutes). Make a new one on the owner PC.'));
   if (ME) { if (!confirm('This phone is already paired. Pair it again (the old pairing is replaced)?')) return boot(); }
   const name = h('input', { placeholder: 'Name of this phone (e.g. Noel iPhone)', maxlength: '40' });
+  const chk = h('p', { class: 'muted' }, 'Checking the connection to the relay…');
+  const go = h('button', { class: 'prim', disabled: 'disabled', onclick: () => { if (!name.value.trim()) { name.focus(); return; } pairPin(f, name.value.trim()); } }, 'Continue');
   show(h('div', { class: 'card' }, h('h2', { text: 'Pair with ' + (f.owner || 'the owner PC') }),
     h('p', { class: 'muted' }, 'Relay: ' + (f.server === FREE ? 'free (ntfy.sh)' : hostOf(f.server))),
-    h('label', {}, 'Phone name'), name,
-    h('button', { class: 'prim', onclick: () => { if (!name.value.trim()) { name.focus(); return; } pairPin(f, name.value.trim()); } }, 'Continue')));
+    chk, h('label', {}, 'Phone name'), name, go));
+  // test BEFORE making keys and a PIN, so a blocked relay is reported at once, with the reason
+  try { const ms = await R.test(f.server, f.token); chk.textContent = '✔ Relay works (' + ms + ' ms)'; chk.className = 'ok'; go.removeAttribute('disabled'); }
+  catch (e) {
+    chk.textContent = '✖ The phone cannot use this relay: ' + e.message; chk.className = 'err';
+    if (!R.native() && isAndroid()) chk.after(h('div', {},
+      h('a', { class: 'btn prim', href: appIntent(f.blob) }, 'Open in the OneToolIT app'),
+      h('p', { class: 'muted' }, 'Not installed yet? ', h('a', { href: APK_URL }, 'Download OneToolIT.apk'), ', install it, then scan the QR code again.')));
+  }
 }
 function pairPin(f, name) {
   show(pinPad('Choose a PIN', '6 to 12 digits. It locks this app and its keys.', (p1) => {
@@ -389,7 +437,7 @@ function settingsScreen() {
       h('button', { onclick: lockNow }, 'Lock now'),
       h('button', { onclick: changePin }, 'Change PIN'),
       h('button', { class: 'danger', onclick: async () => { if (!confirm('Erase this phone\'s keys and unpair it? Also revoke it on the owner PC (Owner > Phone app).')) return; await DB.clear(); ME = null; KEYS = null; stopPoll(); relayPill(); welcome(); } }, 'Unpair and erase')),
-    h('p', { class: 'muted', style: 'text-align:center' }, 'OneTool IT Control 5.1.0'));
+    h('p', { class: 'muted', style: 'text-align:center' }, 'OneTool IT Control 5.3.2'));
 }
 function changePin() {
   show(pinPad('Current PIN', '', async (old, msg) => {
