@@ -1,4 +1,4 @@
-// OneTool IT Control - the owner's phone app (PWA). Version 5.3.3
+// OneTool IT Control - the owner's phone app (PWA). Version 5.3.4
 // Works with the free relay (ntfy.sh) or your own VPS - switch any time in Settings, or from the owner PC.
 // Security: this phone's private keys are made here, never leave it, and are locked with your PIN.
 // Every command is signed by this phone and accepted by a PC only with the owner's certificate, for 10 minutes, once.
@@ -118,6 +118,12 @@ const R = {
     const r = await R.req('GET', server + '/' + topic + '/json?poll=1&since=' + encodeURIComponent(since || '1h'), token);
     if (r.status < 200 || r.status > 299) throw new Error(R.err(r.status));
     const out = []; for (const l of r.text.split('\n')) { if (!l.trim()) continue; try { const m = JSON.parse(l); if (m.event === 'message') out.push(m); } catch (e) { } }
+    // ntfy turns messages of 4 KB or more into a file attachment: read the file (only from the same server, max 256 KB)
+    for (const m of out) {
+      const a = m.attachment;
+      if (!a || !a.url || (a.size || 0) > 262144 || String(a.url).indexOf(server.replace(/\/+$/, '') + '/') !== 0) continue;
+      try { const f = await R.req('GET', a.url, token); if (f.status >= 200 && f.status < 300) m.message = f.text.trim(); } catch (e) { }
+    }
     return out;
   },
   async test(server, token) {
@@ -441,7 +447,7 @@ function settingsScreen() {
       h('button', { onclick: lockNow }, 'Lock now'),
       h('button', { onclick: changePin }, 'Change PIN'),
       h('button', { class: 'danger', onclick: async () => { if (!confirm('Erase this phone\'s keys and unpair it? Also revoke it on the owner PC (Owner > Phone app).')) return; await DB.clear(); ME = null; KEYS = null; stopPoll(); relayPill(); welcome(); } }, 'Unpair and erase')),
-    h('p', { class: 'muted', style: 'text-align:center' }, 'OneTool IT Control 5.3.3'));
+    h('p', { class: 'muted', style: 'text-align:center' }, 'OneTool IT Control 5.3.4'));
 }
 function changePin() {
   show(pinPad('Current PIN', '', async (old, msg) => {
